@@ -1,18 +1,19 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import ErrorBoundary from './src/components/ErrorBoundary';
 import RootNavigator from './src/navigation/RootNavigator';
-import LoginScreen from './src/screens/LoginScreen';
+
+const queryClient = new QueryClient();
 
 export default function App() {
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-
-  if (!userEmail) {
-    return <LoginScreen onLogin={(email) => setUserEmail(email)} />;
-  }
-
   return (
-    <NavigationContainer>
-      <RootNavigator />
-    </NavigationContainer>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <NavigationContainer>
+          <RootNavigator />
+        </NavigationContainer>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }

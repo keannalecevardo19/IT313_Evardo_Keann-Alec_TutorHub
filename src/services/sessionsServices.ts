@@ -1,30 +1,31 @@
-import { getSessionById, sessions, type Session } from '../data/sessions';
+import { supabase } from './supabase';
 
-export type SessionsFilter = {
-  query?: string;
-  category?: string;
-  day?: string;
-};
+export type SessionRecord = Record<string, unknown>;
 
-export async function listSessions(filter?: SessionsFilter): Promise<Session[]> {
-  const q = filter?.query?.trim().toLowerCase() ?? '';
-  const category = filter?.category ?? 'All';
-  const day = filter?.day ?? 'All';
+export async function fetchSessions(): Promise<SessionRecord[]> {
+  const { data, error } = await supabase
+    .from('sessions')
+    .select('*');
 
-  return sessions.filter((s) => {
-    const matchesCategory = category === 'All' || s.category === category;
-    const matchesDay = day === 'All' || s.day === day;
-    const matchesQuery =
-      !q ||
-      s.subject.toLowerCase().includes(q) ||
-      s.tutor.toLowerCase().includes(q) ||
-      s.category.toLowerCase().includes(q);
-    return matchesCategory && matchesDay && matchesQuery;
-  });
+  if (error) {
+    console.error('Supabase fetchSessions error:', error);
+    throw new Error(`${error.message} (code: ${error.code ?? 'none'})`);
+  }
+
+  return data ?? [];
 }
 
-export async function getSessionDetails(
-  sessionId: string | number
-): Promise<Session | undefined> {
-  return getSessionById(sessionId);
+export async function fetchSessionById(id: string): Promise<SessionRecord | null> {
+  const { data, error } = await supabase
+    .from('sessions')
+    .select('*')
+    .eq('id', id)
+    .single();
+
+  if (error) {
+    console.error('Supabase fetchSessionById error:', error);
+    throw new Error(`${error.message} (code: ${error.code ?? 'none'})`);
+  }
+
+  return data;
 }
