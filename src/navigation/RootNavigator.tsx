@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 
 import { RootStackParamList } from './types';
 
+import LoginScreen from '../screens/LoginScreen';
 import SessionsScreen from '../screens/SessionsScreen';
 import SessionDetailsScreen from '../screens/SessionDetailsScreen';
 import BookSessionScreen from '../screens/BookSessionScreen';
@@ -59,30 +60,46 @@ function MainTabs() {
 }
 
 export default function RootNavigator() {
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+
   return (
-      <Stack.Navigator>
-        <Stack.Screen
-          name="MainTabs"
-          component={MainTabs}
-          options={{ headerShown: false }}
-        />
+    <Stack.Navigator>
+      {userEmail ? (
+        <>
+          <Stack.Screen
+            name="MainTabs"
+            component={MainTabs}
+            options={{ headerShown: false }}
+          />
 
-        <Stack.Screen
-          name="SessionDetails"
-          component={SessionDetailsScreen}
-          options={{
-            title: 'Session Details',
-          }}
-        />
+          <Stack.Screen
+            name="SessionDetails"
+            component={SessionDetailsScreen}
+            options={{
+              title: 'Session Details',
+            }}
+          />
 
-        <Stack.Screen
-          name="BookSession"
-          component={BookSessionScreen}
-          options={{
-            title: 'Book a Session',
-            presentation: 'modal',
-          }}
-        />
-      </Stack.Navigator>
+          <Stack.Screen
+            name="BookSession"
+            component={BookSessionScreen}
+            options={{
+              title: 'Book a Session',
+              presentation: 'modal',
+            }}
+          />
+        </>
+      ) : (
+        <Stack.Screen name="Login" options={{ headerShown: false }}>
+          {() => (
+            <LoginScreen
+              onLogin={(email) => {
+                setUserEmail(email);
+              }}
+            />
+          )}
+        </Stack.Screen>
+      )}
+    </Stack.Navigator>
   );
 }
