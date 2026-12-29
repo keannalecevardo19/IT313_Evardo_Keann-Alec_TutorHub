@@ -29,3 +29,5 @@ export async function fetchSessionById(id: string): Promise<SessionRecord | null
 
   return data;
 }
+
+export default fetchSessions;
