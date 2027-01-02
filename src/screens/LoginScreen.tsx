@@ -11,21 +11,16 @@ import {
   ScrollView,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuth } from '@/context/AuthContext';
 
-const USERS_STORAGE_KEY = 'tutorhub-users';
 const PROFILE_STORAGE_KEY = 'tutorhub-student-profile';
 
-type StoredUser = {
-  fullName: string;
-  email: string;
-  password: string;
-};
-
 type LoginScreenProps = {
-  onLogin: (email: string) => void;
+  onLogin?: (email: string) => void;
 };
 
 export default function LoginScreen({ onLogin }: LoginScreenProps) {
+  const { signIn, signUp } = useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -75,27 +70,8 @@ export default function LoginScreen({ onLogin }: LoginScreenProps) {
 
     setIsSubmitting(true);
     try {
-      const rawUsers = await AsyncStorage.getItem(USERS_STORAGE_KEY);
-      const users: StoredUser[] = rawUsers ? JSON.parse(rawUsers) : [];
-
       if (isSignUp) {
-        const existing = users.find((u) => u.email === trimmedEmail);
-        if (existing) {
-          Alert.alert(
-            'Account exists',
-            'An account with this email already exists. Please log in.'
-          );
-          return;
-        }
-
-        const updatedUsers: StoredUser[] = [
-          ...users,
-          { fullName: trimmedName, email: trimmedEmail, password },
-        ];
-        await AsyncStorage.setItem(
-          USERS_STORAGE_KEY,
-          JSON.stringify(updatedUsers)
-        );
+        await signUp(trimmedEmail, password);
 
         // Pre-fill ProfileScreen with the new student's name and email
         const rawProfile = await AsyncStorage.getItem(PROFILE_STORAGE_KEY);
@@ -109,23 +85,20 @@ export default function LoginScreen({ onLogin }: LoginScreenProps) {
           })
         );
 
-        Alert.alert('Account created', 'Welcome to TutorHub!');
-        onLogin(trimmedEmail);
+        Alert.alert(
+          'Account created',
+          'Check your email to confirm your account, or log in if confirmation is disabled.'
+        );
+        switchMode('login');
+        onLogin?.(trimmedEmail);
       } else {
-        const matched = users.find((u) => u.email === trimmedEmail);
-        if (users.length > 0) {
-          if (!matched || matched.password !== password) {
-            Alert.alert(
-              'Login failed',
-              'Incorrect email or password. Please try again or sign up.'
-            );
-            return;
-          }
-        }
-        onLogin(trimmedEmail);
+        await signIn(trimmedEmail, password);
+        onLogin?.(trimmedEmail);
       }
-    } catch {
-      Alert.alert('Error', 'Something went wrong. Please try again.');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+      Alert.alert(isSignUp ? 'Sign up failed' : 'Login failed', message);
     } finally {
       setIsSubmitting(false);
     }
