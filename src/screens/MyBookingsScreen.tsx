@@ -7,200 +7,185 @@ import {
   Alert,
   ActivityIndicator,
   StyleSheet,
+  RefreshControl,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-
-import { RootStackParamList } from '../navigation/types';
-import { sessions } from '../data/sessions';
-import { useBookingStore } from '../store/useBookingStore';
-
-type NavProp = NativeStackNavigationProp<RootStackParamList>;
+import { useAuth } from '@/context/AuthContext';
+import { useSessions } from '@/hooks/useSessions';
+import { useCancelBooking, useMyBookings } from '@/hooks/useBookings';
 
 export default function MyBookingsScreen() {
-  const navigation = useNavigation<NavProp>();
-  const bookings = useBookingStore((state) => state.bookings);
-  const hasHydrated = useBookingStore((state) => state.hasHydrated);
-  const storageError = useBookingStore((state) => state.storageError);
-  const cancelBooking = useBookingStore((state) => state.cancelBooking);
+  const { user } = useAuth();
+  const {
+    data: bookings = [],
+    isLoading: bookingsLoading,
+    isRefetching: bookingsRefetching,
+    refetch: refetchBookings,
+  } = useMyBookings(user?.id);
+  const {
+    data: sessions = [],
+    isLoading: sessionsLoading,
+    refetch: refetchSessions,
+  } = useSessions();
+  const cancelBooking = useCancelBooking(user?.id);
+
+  const sessionMap = useMemo(() => {
+    const map = new Map<string, (typeof sessions)[number]>();
+    for (const s of sessions) {
+      map.set(String(s.id), s);
+    }
+    return map;
+  }, [sessions]);
 
   const bookedItems = useMemo(() => {
     return bookings
       .filter((b) => b.status !== 'cancelled')
-      .map((booking) => {
-        const session = sessions.find(
-          (s) => String(s.id) === String(booking.sessionId)
-        );
-        return session ? { booking, session } : null;
-      })
-      .filter(
-        (item): item is { booking: (typeof bookings)[number]; session: (typeof sessions)[number] } =>
-          item !== null
-      );
-  }, [bookings]);
+      .map((booking) => ({
+        booking,
+        session: sessionMap.get(String(booking.session_id)),
+      }));
+  }, [bookings, sessionMap]);
 
-  const handleCancel = (bookingId: string, subject: string) => {
+  const handleCancel = (bookingId: string, label: string) => {
     Alert.alert(
       'Cancel Booking',
-      `Are you sure you want to cancel your booking for ${subject}?`,
+      `Are you sure you want to cancel your booking for ${label}?`,
       [
         { text: 'Keep', style: 'cancel' },
         {
           text: 'Cancel Booking',
           style: 'destructive',
-          onPress: () => cancelBooking(bookingId),
+          onPress: async () => {
+            try {
+              await cancelBooking.mutateAsync(bookingId);
+            } catch (err) {
+              const message =
+                err instanceof Error ? err.message : 'Unable to cancel booking.';
+              Alert.alert('Cancel failed', message);
+            }
+          },
         },
       ]
     );
   };
 
-  if (!hasHydrated) {
+  if ((bookingsLoading || sessionsLoading) && bookings.length === 0) {
     return (
       <View style={styles.centerBox}>
         <ActivityIndicator size="large" color="#2563EB" />
-        <Text style={styles.emptyText}>Loading your bookings...</Text>
+        <Text style={styles.muted}>Loading your bookings...</Text>
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
-      {storageError ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{storageError}</Text>
-        </View>
-      ) : null}
-
       <FlatList
         data={bookedItems}
         keyExtractor={(item) => item.booking.id}
-        contentContainerStyle={
-          bookedItems.length === 0 ? styles.emptyContainer : styles.listContent
+        contentContainerStyle={styles.list}
+        refreshControl={
+          <RefreshControl
+            refreshing={bookingsRefetching}
+            onRefresh={() => {
+              refetchBookings();
+              refetchSessions();
+            }}
+          />
         }
         ListEmptyComponent={
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyTitle}>No booked subjects yet</Text>
-            <Text style={styles.emptyText}>
-              Go to the Sessions tab to book a tutoring session.
-            </Text>
+          <View style={styles.centerBox}>
+            <Text style={styles.muted}>No active bookings yet.</Text>
           </View>
         }
-        renderItem={({ item: { booking, session } }) => (
-          <View style={styles.card}>
-            <TouchableOpacity
-              onPress={() =>
-                navigation.navigate('SessionDetails', { sessionId: session.id })
-              }
-            >
-              <View style={styles.cardHeader}>
-                <Text style={styles.category}>{session.category}</Text>
-                <Text style={styles.badge}>Confirmed</Text>
-              </View>
-              <Text style={styles.subject}>{session.subject}</Text>
-              <Text style={styles.meta}>
-                {session.tutor} • {session.day}, {session.start_time} -{' '}
-                {session.end_time}
-              </Text>
-              <Text style={styles.detail}>
-                Student: {booking.studentName} • Booked: {booking.createdAt}
-              </Text>
-              {booking.notes ? (
-                <Text style={styles.notes}>Notes: {booking.notes}</Text>
-              ) : null}
-            </TouchableOpacity>
+        renderItem={({ item }) => {
+          const title =
+            item.session?.title ??
+            item.session?.subject ??
+            `Session #${String(item.booking.session_id)}`;
+          const tutor = item.session?.tutor_name ?? 'Tutor';
+          const schedule =
+            item.session?.schedule ??
+            item.session?.start_time ??
+            item.session?.day;
 
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => handleCancel(booking.id, session.subject)}
-            >
-              <Text style={styles.cancelButtonText}>Cancel Booking</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+          return (
+            <View style={styles.card}>
+              <View style={styles.row}>
+                <Text style={styles.title}>{title}</Text>
+                <Text style={styles.status}>{item.booking.status}</Text>
+              </View>
+              <Text style={styles.meta}>Tutor: {tutor}</Text>
+              {schedule ? <Text style={styles.meta}>Time: {schedule}</Text> : null}
+              {item.booking.student_name ? (
+                <Text style={styles.meta}>
+                  Student: {item.booking.student_name}
+                </Text>
+              ) : null}
+              {item.booking.notes ? (
+                <Text style={styles.notes}>Notes: {item.booking.notes}</Text>
+              ) : null}
+
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                disabled={cancelBooking.isPending}
+                onPress={() => handleCancel(item.booking.id, title)}
+              >
+                <Text style={styles.cancelText}>
+                  {cancelBooking.isPending ? 'Cancelling...' : 'Cancel Booking'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          );
+        }}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#FFFFFF' },
+  container: { flex: 1, backgroundColor: '#F3F4F6' },
+  list: { padding: 16, gap: 12, flexGrow: 1 },
   centerBox: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    gap: 10,
-  },
-  errorBanner: {
-    backgroundColor: '#FEE2E2',
-    padding: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#FCA5A5',
-  },
-  errorText: {
-    color: '#991B1B',
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  listContent: { padding: 16 },
-  emptyContainer: {
-    flexGrow: 1,
-    justifyContent: 'center',
     padding: 24,
+    gap: 8,
   },
-  emptyBox: {
-    alignItems: 'center',
-    gap: 6,
-  },
-  emptyTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#172554',
-  },
-  emptyText: {
-    color: '#64748B',
-    fontSize: 14,
-    textAlign: 'center',
-  },
+  muted: { color: '#6B7280', fontSize: 14 },
   card: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 10,
-    padding: 16,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 14,
+    gap: 6,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 12,
+    borderColor: '#E5E7EB',
   },
-  cardHeader: {
+  row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
-  category: { color: '#2563EB', fontSize: 12, fontWeight: '600' },
-  badge: {
-    fontSize: 11,
+  title: { fontSize: 16, fontWeight: '700', color: '#111827', flex: 1 },
+  status: {
+    fontSize: 12,
     fontWeight: '600',
-    color: '#166534',
-    backgroundColor: '#DCFCE7',
+    color: '#1D4ED8',
+    backgroundColor: '#DBEAFE',
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 999,
+    textTransform: 'capitalize',
   },
-  subject: { fontSize: 17, fontWeight: 'bold', color: '#172554', marginTop: 4 },
-  meta: { color: '#64748B', fontSize: 13, marginTop: 6 },
-  detail: { color: '#334155', fontSize: 12, marginTop: 6 },
-  notes: { color: '#475569', fontSize: 12, fontStyle: 'italic', marginTop: 4 },
-  cancelButton: {
-    marginTop: 12,
-    paddingVertical: 8,
+  meta: { fontSize: 14, color: '#4B5563' },
+  notes: { fontSize: 13, color: '#6B7280', fontStyle: 'italic' },
+  cancelBtn: {
+    marginTop: 8,
+    backgroundColor: '#DC2626',
+    paddingVertical: 10,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    backgroundColor: '#FEF2F2',
     alignItems: 'center',
   },
-  cancelButtonText: {
-    color: '#DC2626',
-    fontSize: 13,
-    fontWeight: '600',
-  },
+  cancelText: { color: '#FFFFFF', fontWeight: '600' },
 });

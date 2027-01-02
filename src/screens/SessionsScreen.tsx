@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -10,10 +10,17 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useBookingStore } from '../store/useBookingStore';
-import { fetchSessions, type SessionRecord } from '../services/sessionsServices';
+import { useAuth } from '@/context/AuthContext';
+import { useSessions } from '@/hooks/useSessions';
+import {
+  useCancelBooking,
+  useCreateBooking,
+  useMyBookings,
+} from '@/hooks/useBookings';
+import { useUiStore } from '@/store/useUiStore';
+import type { SessionRow } from '@/services/sessionsApi';
 
-function pickText(record: SessionRecord, keys: string[]): string | undefined {
+function pickText(record: SessionRow, keys: (keyof SessionRow)[]): string | undefined {
   for (const key of keys) {
     const val = record[key];
     if (typeof val === 'string' && val.trim().length > 0) {
@@ -27,63 +34,79 @@ function pickText(record: SessionRecord, keys: string[]): string | undefined {
 }
 
 type SessionCardProps = {
-  session: SessionRecord;
+  session: SessionRow;
+  userId: string | undefined;
+  activeBookingId?: string;
+  activeBookingStudentName?: string | null;
 };
 
-function SessionCard({ session }: SessionCardProps) {
+function SessionCard({
+  session,
+  userId,
+  activeBookingId,
+  activeBookingStudentName,
+}: SessionCardProps) {
   const [studentName, setStudentName] = useState('');
   const [notes, setNotes] = useState('');
   const [showForm, setShowForm] = useState(false);
 
-  const addBooking = useBookingStore((s) => s.addBooking);
-  const cancelBooking = useBookingStore((s) => s.cancelBooking);
-  const isSessionBooked = useBookingStore((s) => s.isSessionBooked);
-  const hasHydrated = useBookingStore((s) => s.hasHydrated);
-  const bookings = useBookingStore((s) => s.bookings);
+  const createBooking = useCreateBooking(userId);
+  const cancelBooking = useCancelBooking(userId);
 
-  const sessionId = pickText(session, ['id', 'session_id']) ?? '';
-  const title = pickText(session, ['title', 'subject', 'topic']) ?? 'Session';
-  const tutor =
-    pickText(session, ['tutor_name', 'tutorName', 'tutor', 'instructor']) ?? 'Tutor';
+  const sessionId = pickText(session, ['id']) ?? '';
+  const title = pickText(session, ['title', 'subject', 'category']) ?? 'Session';
+  const tutor = pickText(session, ['tutor_name']) ?? 'Tutor';
   const subject = pickText(session, ['subject']);
-  const schedule = pickText(session, [
-    'time',
-    'start_time',
-    'scheduled_at',
-    'schedule',
-    'date',
-  ]);
-  const price = pickText(session, ['price', 'rate', 'fee']);
+  const schedule =
+    pickText(session, ['schedule', 'start_time', 'day']) ?? undefined;
+  const price = pickText(session, ['price']);
 
-  const booked = sessionId ? isSessionBooked(sessionId) : false;
-  const activeBooking = bookings.find(
-    (b) => String(b.sessionId) === String(sessionId) && b.status === 'confirmed'
-  );
+  const booked = Boolean(activeBookingId);
+  const isBusy = createBooking.isPending || cancelBooking.isPending;
 
-  const handleBook = () => {
+  const handleBook = async () => {
     const trimmedName = studentName.trim();
     if (!trimmedName) {
       Alert.alert('Missing name', 'Please enter a student name.');
       return;
     }
 
-    const targetId = sessionId || title;
-    console.log('CONFIRM BOOKING', { hasHydrated, sessionId, targetId, trimmedName });
+    if (!sessionId) {
+      Alert.alert('Invalid session', 'Missing session ID.');
+      return;
+    }
 
-    addBooking({
-      sessionId: targetId,
-      studentName: trimmedName,
-      notes,
-    });
-
-    setNotes('');
-    setShowForm(false);
-    Alert.alert('Booked', `${title} has been booked.`);
+    try {
+      await createBooking.mutateAsync({
+        sessionId,
+        studentName: trimmedName,
+        notes,
+      });
+      setNotes('');
+      setShowForm(false);
+      Alert.alert('Booked', `${title} has been booked.`);
+    } catch (err: any) {
+      console.log('BOOKING ERROR (SessionsScreen):', err);
+      const message =
+        err?.message ||
+        err?.error_description ||
+        (err instanceof Error ? err.message : 'Unable to create booking.');
+      Alert.alert('Booking failed', message);
+    }
   };
 
-  const handleCancel = () => {
-    if (!activeBooking) return;
-    cancelBooking(activeBooking.id);
+  const handleCancel = async () => {
+    if (!activeBookingId) return;
+    try {
+      await cancelBooking.mutateAsync(activeBookingId);
+    } catch (err: any) {
+      console.log('CANCEL ERROR (SessionsScreen):', err);
+      const message =
+        err?.message ||
+        err?.error_description ||
+        (err instanceof Error ? err.message : 'Unable to cancel booking.');
+      Alert.alert('Cancel failed', message);
+    }
   };
 
   return (
@@ -101,17 +124,21 @@ function SessionCard({ session }: SessionCardProps) {
       ) : null}
       {schedule ? <Text style={styles.meta}>Time: {schedule}</Text> : null}
       {price ? <Text style={styles.meta}>Price: {price}</Text> : null}
-      <Text style={styles.debugMeta}>
-        hydrated={String(hasHydrated)} | id={sessionId || 'missing'}
-      </Text>
+      <Text style={styles.debugMeta}>id={sessionId || 'missing'}</Text>
 
       {booked ? (
         <View style={styles.actionsRow}>
           <Text style={styles.bookedLabel}>
-            Booked for {activeBooking?.studentName ?? 'Student'}
+            Booked for {activeBookingStudentName ?? 'Student'}
           </Text>
-          <Pressable style={styles.cancelBtn} onPress={handleCancel}>
-            <Text style={styles.btnText}>Cancel Booking</Text>
+          <Pressable
+            style={[styles.cancelBtn, isBusy && styles.btnDisabled]}
+            onPress={handleCancel}
+            disabled={isBusy}
+          >
+            <Text style={styles.btnText}>
+              {cancelBooking.isPending ? 'Cancelling...' : 'Cancel Booking'}
+            </Text>
           </Pressable>
         </View>
       ) : showForm ? (
@@ -129,25 +156,27 @@ function SessionCard({ session }: SessionCardProps) {
             onChangeText={setNotes}
           />
           <View style={styles.actionsRow}>
-            <Pressable style={styles.bookBtn} onPress={handleBook}>
-              <Text style={styles.btnText}>Confirm Booking</Text>
+            <Pressable
+              style={[styles.bookBtn, isBusy && styles.btnDisabled]}
+              onPress={handleBook}
+              disabled={isBusy}
+            >
+              <Text style={styles.btnText}>
+                {createBooking.isPending ? 'Saving...' : 'Confirm Booking'}
+              </Text>
             </Pressable>
-            <Pressable style={styles.secondaryBtn} onPress={() => setShowForm(false)}>
+            <Pressable
+              style={styles.secondaryBtn}
+              onPress={() => setShowForm(false)}
+              disabled={isBusy}
+            >
               <Text style={styles.secondaryBtnText}>Close</Text>
             </Pressable>
           </View>
         </View>
       ) : (
-        <Pressable
-          style={styles.bookBtn}
-          onPress={() => {
-            console.log('PRESSED BOOK', { hasHydrated, sessionId });
-            setShowForm(true);
-          }}
-        >
-          <Text style={styles.btnText}>
-            {hasHydrated ? 'Book Session' : 'Book Session (Hydrating...)'}
-          </Text>
+        <Pressable style={styles.bookBtn} onPress={() => setShowForm(true)}>
+          <Text style={styles.btnText}>Book Session</Text>
         </Pressable>
       )}
     </View>
@@ -155,39 +184,53 @@ function SessionCard({ session }: SessionCardProps) {
 }
 
 export default function SessionsScreen() {
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { user } = useAuth();
+  const searchQuery = useUiStore((s) => s.searchQuery);
+  const setSearchQuery = useUiStore((s) => s.setSearchQuery);
 
-  const hasHydrated = useBookingStore((s) => s.hasHydrated);
-  const storageError = useBookingStore((s) => s.storageError);
+  const {
+    data: sessions = [],
+    isLoading,
+    isRefetching,
+    error,
+    refetch,
+  } = useSessions();
 
-  const loadSessions = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
+  const {
+    data: bookings = [],
+    error: bookingsError,
+    refetch: refetchBookings,
+  } = useMyBookings(user?.id);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredSessions = normalizedQuery
+    ? sessions.filter((item) => {
+        const hay = [item.title, item.subject, item.category, item.tutor_name]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(normalizedQuery);
+      })
+    : sessions;
+
+  const activeBookingBySession = new Map<
+    string,
+    { id: string; studentName?: string | null }
+  >();
+  for (const b of bookings) {
+    if (b.status === 'confirmed') {
+      activeBookingBySession.set(String(b.session_id), {
+        id: b.id,
+        studentName: b.student_name,
+      });
     }
-    setError(null);
+  }
 
-    try {
-      const data = await fetchSessions();
-      setSessions(Array.isArray(data) ? (data as SessionRecord[]) : []);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load sessions.';
-      setError(message);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const handleRefresh = async () => {
+    await Promise.all([refetch(), refetchBookings()]);
+  };
 
-  useEffect(() => {
-    loadSessions();
-  }, [loadSessions]);
-
-  if (loading && sessions.length === 0) {
+  if (isLoading && sessions.length === 0) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" />
@@ -196,40 +239,61 @@ export default function SessionsScreen() {
     );
   }
 
+  const bannerError =
+    (error instanceof Error ? error.message : null) ??
+    (bookingsError instanceof Error ? bookingsError.message : null);
+
   return (
     <View style={styles.container}>
-      {storageError ? (
-        <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{storageError}</Text>
-        </View>
-      ) : null}
+      <View style={styles.searchBox}>
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search subject, topic, or tutor..."
+          placeholderTextColor="#64748b"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+      </View>
 
-      {error ? (
+      {bannerError ? (
         <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{error}</Text>
-          <Pressable style={styles.retryBtn} onPress={() => loadSessions()}>
+          <Text style={styles.errorText}>{bannerError}</Text>
+          <Pressable style={styles.retryBtn} onPress={handleRefresh}>
             <Text style={styles.btnText}>Retry</Text>
           </Pressable>
         </View>
       ) : null}
 
       <FlatList
-        data={sessions}
+        data={filteredSessions}
         keyExtractor={(item, index) =>
-          pickText(item, ['id', 'session_id']) ?? `session-${index}`
+          pickText(item, ['id']) ?? `session-${index}`
         }
         contentContainerStyle={styles.listContent}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => loadSessions(true)} />
+          <RefreshControl refreshing={isRefetching} onRefresh={handleRefresh} />
         }
         ListEmptyComponent={
           <View style={styles.center}>
             <Text style={styles.meta}>
-              {hasHydrated ? 'No sessions available.' : 'Restoring booking state...'}
+              {normalizedQuery
+                ? 'No sessions match your search.'
+                : 'No sessions available.'}
             </Text>
           </View>
         }
-        renderItem={({ item }) => <SessionCard session={item} />}
+        renderItem={({ item }) => {
+          const sid = pickText(item, ['id']) ?? '';
+          const active = activeBookingBySession.get(sid);
+          return (
+            <SessionCard
+              session={item}
+              userId={user?.id}
+              activeBookingId={active?.id}
+              activeBookingStudentName={active?.studentName}
+            />
+          );
+        }}
       />
     </View>
   );
@@ -239,6 +303,21 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#f4f6f8',
+  },
+  searchBox: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  searchInput: {
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
+    fontSize: 14,
   },
   center: {
     flex: 1,
@@ -345,6 +424,9 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     color: '#0f172a',
     fontWeight: '600',
+  },
+  btnDisabled: {
+    opacity: 0.6,
   },
   retryBtn: {
     marginTop: 6,
